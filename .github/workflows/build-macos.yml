@@ -102,7 +102,7 @@ jobs:
           app=flutter/build/macos/Build/Products/Release/RustDesk.app
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 1.5.5
           for binary in MacOS/RustDesk MacOS/service Frameworks/liblibrustdesk.dylib; do
-            lipo -verify_arch arm64 "$app/Contents/$binary"
+            lipo "$app/Contents/$binary" -verify_arch arm64
           done
           mkdir "$RUNNER_TEMP/package"
           ditto "$app" "$RUNNER_TEMP/package/RustDesk.app"
