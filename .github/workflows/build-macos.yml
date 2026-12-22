@@ -1,0 +1,119 @@
+name: RustDesk 1.5.5 for Apple Silicon
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-macos.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  FLUTTER_VERSION: '3.44.9'
+  VCPKG_BINARY_SOURCES: clear
+jobs:
+  bridge:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - &source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: rustdesk/rustdesk
+          ref: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+          submodules: recursive
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang cmake libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.75'
+          components: rustfmt
+      - &flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+      - name: Generate the Flutter 3.44 bridge using upstream CI versions
+        run: |
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          (cd flutter && flutter pub get --enforce-lockfile)
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: bridge
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            src/bridge_generated.rs
+            src/bridge_generated.io.rs
+            flutter/lib/generated_bridge.dart
+            flutter/lib/generated_bridge.freezed.dart
+            flutter/macos/Runner/bridge_generated.h
+  macos:
+    needs: bridge
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - *source
+      - name: Prepare macOS runner
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          brew install llvm gnu-sed
+          command -v pkg-config || brew install pkg-config
+          curl -fsSLo "$RUNNER_TEMP/nasm.zip" https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  $RUNNER_TEMP/nasm.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/nasm.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
+      - *flutter
+      - name: Apply upstream arm64 patches
+        run: |
+          flutter config --no-enable-swift-package-manager
+          gsed -i 's|_setFramesEnabledState(false);|//_setFramesEnabledState(false);|g' "$(dirname "$(which flutter)")/../packages/flutter/lib/src/scheduler/binding.dart"
+          PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+          (cd flutter && flutter pub get --enforce-lockfile)
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.81'
+          targets: aarch64-apple-darwin
+          components: rustfmt
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge
+          path: ./
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          doNotCache: true
+      - name: Build native dependencies
+        run: '"$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"'
+      - name: Build release
+        run: |
+          gsed -i -E 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]+/MACOSX_DEPLOYMENT_TARGET=12.3/g' build.py
+          gsed -i "s/platform :osx, '.*'/platform :osx, '12.3'/" flutter/macos/Podfile
+          gsed -i -E 's/osx_minimum_system_version = "[0-9.]+"/osx_minimum_system_version = "12.3"/' Cargo.toml
+          gsed -i -E 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' flutter/macos/Runner.xcodeproj/project.pbxproj
+          ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+      - name: Verify and package without Developer ID or notarization
+        run: |
+          app=flutter/build/macos/Build/Products/Release/RustDesk.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 1.5.5
+          for binary in MacOS/RustDesk MacOS/service Frameworks/liblibrustdesk.dylib; do
+            lipo -verify_arch arm64 "$app/Contents/$binary"
+          done
+          mkdir "$RUNNER_TEMP/package"
+          ditto "$app" "$RUNNER_TEMP/package/RustDesk.app"
+          ln -s /Applications "$RUNNER_TEMP/package/Applications"
+          dmg=rustdesk-1.5.5-aarch64-rebuilt.dmg
+          hdiutil create -volname 'RustDesk 1.5.5 ARM64' -srcfolder "$RUNNER_TEMP/package" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          shasum -a 256 "$dmg" | tee "$dmg.sha256"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rustdesk-1.5.5-aarch64-rebuilt
+          path: rustdesk-1.5.5-aarch64-rebuilt.dmg*
+          if-no-files-found: error
+          retention-days: 1
