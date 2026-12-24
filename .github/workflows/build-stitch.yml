@@ -1,8 +1,8 @@
 name: Build Stitch for Apple Silicon
 on:
   push:
-    branches: [main]
-    paths: ['.github/workflows/build-stitch.yml']
+    branches: [main, codex/stitch-app-identity]
+    paths: ['.github/workflows/build-stitch.yml', 'patches/**', 'assets/**', 'check-stitch-bundle.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -90,185 +90,17 @@ jobs:
           doNotCache: true
       - name: Build native dependencies
         run: '"$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"'
-      - name: Apply Stitch presentation changes
+      - name: Checkout Stitch build files
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: _stitch
+          persist-credentials: false
+      - name: Apply Stitch identity
         run: |
-          git apply <<'STITCH_PATCH'
-          diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
-          index ec7ab98..180bdfb 100644
-          --- a/flutter/lib/common.dart
-          +++ b/flutter/lib/common.dart
-          @@ -3061,10 +3061,10 @@ int versionCmp(String v1, String v2) {
-           }
-           
-           String getWindowName({WindowType? overrideType}) {
-          -  final name = bind.mainGetAppNameSync();
-          +  final name = isMacOS ? 'Stitch' : bind.mainGetAppNameSync();
-             switch (overrideType ?? kWindowType) {
-               case WindowType.Main:
-          -      return name;
-          +      return isMacOS ? 'Stitch · Remote Desktop' : name;
-               case WindowType.FileTransfer:
-                 return "File Transfer - $name";
-               case WindowType.ViewCamera:
-          diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
-          index 71e3ede..db0f851 100644
-          --- a/flutter/lib/desktop/pages/desktop_home_page.dart
-          +++ b/flutter/lib/desktop/pages/desktop_home_page.dart
-          @@ -85,10 +85,25 @@ class _DesktopHomePageState extends State<DesktopHomePage>
-                     alignment: Alignment.center,
-                     child: loadPowered(context),
-                   ),
-          -      Align(
-          -        alignment: Alignment.center,
-          -        child: loadLogo(),
-          -      ),
-          +      if (isMacOS)
-          +        Row(
-          +          mainAxisAlignment: MainAxisAlignment.center,
-          +          children: [
-          +            loadIcon(34),
-          +            const SizedBox(width: 8),
-          +            Text(
-          +              Localizations.localeOf(context).languageCode == 'zh'
-          +                  ? 'Stitch 远程桌面'
-          +                  : 'Stitch Remote Desktop',
-          +              style: Theme.of(context).textTheme.titleMedium,
-          +            ),
-          +          ],
-          +        ).marginOnly(top: 12, bottom: 4)
-          +      else
-          +        Align(
-          +          alignment: Alignment.center,
-          +          child: loadLogo(),
-          +        ),
-                 buildTip(context),
-                 if (!isOutgoingOnly) buildIDBoard(context),
-                 if (!isOutgoingOnly) buildPasswordBoard(context),
-          diff --git a/flutter/lib/desktop/pages/desktop_setting_page.dart b/flutter/lib/desktop/pages/desktop_setting_page.dart
-          index 77d445f..b417169 100644
-          --- a/flutter/lib/desktop/pages/desktop_setting_page.dart
-          +++ b/flutter/lib/desktop/pages/desktop_setting_page.dart
-          @@ -2641,13 +2641,31 @@ class _AboutState extends State<_About> {
-                 final scrollController = ScrollController();
-                 return SingleChildScrollView(
-                   controller: scrollController,
-          -        child: _Card(title: translate('About RustDesk'), children: [
-          +        child: _Card(
-          +          title: isMacOS ? 'Stitch' : translate('About RustDesk'),
-          +          children: [
-                     Column(
-                       crossAxisAlignment: CrossAxisAlignment.start,
-                       children: [
-          -              const SizedBox(
-          -                height: 8.0,
-          -              ),
-          +              const SizedBox(height: 8.0),
-          +              if (isMacOS)
-          +                Row(
-          +                  crossAxisAlignment: CrossAxisAlignment.center,
-          +                  children: [
-          +                    loadIcon(64),
-          +                    const SizedBox(width: 14.0),
-          +                    Expanded(
-          +                      child: Text(
-          +                        Localizations.localeOf(context).languageCode == 'zh'
-          +                            ? '史迪奇是《星际宝贝》里的626号实验品。'
-          +                                '这个蓝色小外星人爱闯祸，遇到莉萝后逐渐明白了家人的意义。'
-          +                            : 'Stitch, also known as Experiment 626, is the '
-          +                                'mischievous blue alien from Lilo & Stitch who '
-          +                                'learns what family means after meeting Lilo.',
-          +                      ),
-          +                    ),
-          +                  ],
-          +                ).marginOnly(bottom: 12.0),
-                         SelectionArea(
-                             child: Text('${translate('Version')}: $version')
-                                 .marginSymmetric(vertical: 4.0)),
-          @@ -2669,7 +2687,8 @@ class _AboutState extends State<_About> {
-                               translate('Privacy Statement'),
-                               style: linkStyle,
-                             ).marginSymmetric(vertical: 4.0)),
-          -              InkWell(
-          +              if (!isMacOS)
-          +                InkWell(
-                             onTap: () {
-                               launchUrlString('https://rustdesk.com');
-                             },
-          @@ -2677,7 +2696,8 @@ class _AboutState extends State<_About> {
-                               translate('Website'),
-                               style: linkStyle,
-                             ).marginSymmetric(vertical: 4.0)),
-          -              Container(
-          +              if (!isMacOS)
-          +                Container(
-                           decoration: const BoxDecoration(color: Color(0xFF2c8cff)),
-                           padding:
-                               const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
-          diff --git a/flutter/macos/Runner/Base.lproj/MainMenu.xib b/flutter/macos/Runner/Base.lproj/MainMenu.xib
-          index 2e76181..591a605 100644
-          --- a/flutter/macos/Runner/Base.lproj/MainMenu.xib
-          +++ b/flutter/macos/Runner/Base.lproj/MainMenu.xib
-          @@ -22,11 +22,11 @@
-                   <customObject id="YLy-65-1bz" customClass="NSFontManager"/>
-                   <menu title="Main Menu" systemMenu="main" id="AYu-sK-qS6">
-                       <items>
-          -                <menuItem title="APP_NAME" id="1Xt-HY-uBw">
-          +                <menuItem title="Stitch" id="1Xt-HY-uBw">
-                               <modifierMask key="keyEquivalentModifierMask"/>
-          -                    <menu key="submenu" title="APP_NAME" systemMenu="apple" id="uQy-DD-JDr">
-          +                    <menu key="submenu" title="Stitch" systemMenu="apple" id="uQy-DD-JDr">
-                                   <items>
-          -                            <menuItem title="About APP_NAME" id="5kV-Vb-QxS">
-          +                            <menuItem title="About Stitch" id="5kV-Vb-QxS">
-                                           <modifierMask key="keyEquivalentModifierMask"/>
-                                           <connections>
-                                               <action selector="orderFrontStandardAboutPanel:" target="-1" id="Exp-CZ-Vem"/>
-          @@ -40,7 +40,7 @@
-                                           <menu key="submenu" title="Services" systemMenu="services" id="hz9-B4-Xy5"/>
-                                       </menuItem>
-                                       <menuItem isSeparatorItem="YES" id="4je-JR-u6R"/>
-          -                            <menuItem title="Hide APP_NAME" keyEquivalent="h" id="Olw-nP-bQN">
-          +                            <menuItem title="Hide Stitch" keyEquivalent="h" id="Olw-nP-bQN">
-                                           <connections>
-                                               <action selector="hide:" target="-1" id="PnN-Uc-m68"/>
-                                           </connections>
-          @@ -58,7 +58,7 @@
-                                           </connections>
-                                       </menuItem>
-                                       <menuItem isSeparatorItem="YES" id="kCx-OE-vgT"/>
-          -                            <menuItem title="Quit APP_NAME" keyEquivalent="q" id="4sb-4s-VLi">
-          +                            <menuItem title="Quit Stitch" keyEquivalent="q" id="4sb-4s-VLi">
-                                           <connections>
-                                               <action selector="terminate:" target="-1" id="Te7-pn-YzF"/>
-                                           </connections>
-          @@ -330,7 +330,7 @@
-                       </items>
-                       <point key="canvasLocation" x="142" y="-258"/>
-                   </menu>
-          -        <window title="APP_NAME" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" animationBehavior="default" id="QvC-M9-y7g" customClass="MainFlutterWindow" customModule="RustDesk" customModuleProvider="target">
-          +        <window title="Stitch" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" animationBehavior="default" id="QvC-M9-y7g" customClass="MainFlutterWindow" customModule="RustDesk" customModuleProvider="target">
-                       <windowStyleMask key="styleMask" titled="YES" closable="YES" miniaturizable="YES" resizable="YES"/>
-                       <rect key="contentRect" x="335" y="390" width="800" height="600"/>
-                       <rect key="screenRect" x="0.0" y="0.0" width="1440" height="875"/>
-          diff --git a/flutter/macos/Runner/Info.plist b/flutter/macos/Runner/Info.plist
-          index 3570074..eb233d6 100644
-          --- a/flutter/macos/Runner/Info.plist
-          +++ b/flutter/macos/Runner/Info.plist
-          @@ -13,7 +13,11 @@
-           	<key>CFBundleInfoDictionaryVersion</key>
-           	<string>6.0</string>
-           	<key>CFBundleName</key>
-          -	<string>$(PRODUCT_NAME)</string>
-          +	<string>Stitch</string>
-          +	<key>CFBundleDisplayName</key>
-          +	<string>Stitch</string>
-          +	<key>CFBundleGetInfoString</key>
-          +	<string>Stitch Remote Desktop</string>
-           	<key>CFBundlePackageType</key>
-           	<string>APPL</string>
-           	<key>CFBundleShortVersionString</key>
-          STITCH_PATCH
-          cp res/icon.png flutter/assets/icon.png
+          git apply _stitch/patches/rustdesk.patch
+          git -C libs/hbb_common apply ../../_stitch/patches/hbb-common.patch
+          cp _stitch/assets/AppIcon.icns flutter/macos/Runner/AppIcon.icns
+          cp _stitch/assets/icon.png flutter/assets/icon.png
       - name: Build release
         run: |
           gsed -i -E 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]+/MACOSX_DEPLOYMENT_TARGET=12.3/g' build.py
@@ -278,17 +110,18 @@ jobs:
           ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
       - name: Verify and package without Developer ID or notarization
         run: |
-          app=flutter/build/macos/Build/Products/Release/RustDesk.app
-          test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" = Stitch
-          test -f "$app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/icon.png"
-          ditto LICENCE "$app/Contents/Resources/RustDesk-LICENCE.txt"
+          app=flutter/build/macos/Build/Products/Release/Stitch.app
+          python3 _stitch/check-stitch-bundle.py "$app"
+          cmp _stitch/assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+          cmp _stitch/assets/icon.png "$app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/icon.png"
+          ditto LICENCE "$app/Contents/Resources/LICENCE.txt"
           bash .github/scripts/sign-macos-app.sh "$app" - flutter/macos/Runner/Release.entitlements
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 1.5.5
-          for binary in MacOS/RustDesk MacOS/service Frameworks/liblibrustdesk.dylib; do
+          for binary in MacOS/Stitch MacOS/service Frameworks/liblibrustdesk.dylib; do
             lipo "$app/Contents/$binary" -verify_arch arm64
           done
           mkdir "$RUNNER_TEMP/package"
-          ditto "$app" "$RUNNER_TEMP/package/RustDesk.app"
+          ditto "$app" "$RUNNER_TEMP/package/Stitch.app"
           ln -s /Applications "$RUNNER_TEMP/package/Applications"
           dmg=stitch-1.5.5-aarch64-cloud.dmg
           hdiutil create -volname 'Stitch 1.5.5 ARM64 Cloud Build' -srcfolder "$RUNNER_TEMP/package" -format UDZO "$dmg"

@@ -1,0 +1,322 @@
+diff --git a/build.py b/build.py
+index 9613234..00ffd5a 100755
+--- a/build.py
++++ b/build.py
+@@ -843,7 +843,7 @@ def build_flutter_dmg(version, features):
+     mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
+     system2(
+         f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
+-    system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/')
++    system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/Stitch.app/Contents/MacOS/')
+     '''
+     system2(
+         "create-dmg --volname \"RustDesk Installer\" --window-pos 200 120 --window-size 800 400 --icon-size 100 --app-drop-link 600 185 --icon RustDesk.app 200 190 --hide-extension RustDesk.app rustdesk.dmg ./build/macos/Build/Products/Release/RustDesk.app")
+diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
+index ec7ab98..ff09565 100644
+--- a/flutter/lib/common.dart
++++ b/flutter/lib/common.dart
+@@ -2402,6 +2402,9 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+ }
+ 
+ List<String>? urlLinkToCmdArgs(Uri uri) {
++  if (isMacOS && '${uri.scheme.toLowerCase()}://' != bind.mainUriPrefixSync()) {
++    return null;
++  }
+   String? command;
+   String? id;
+   final options = [
+@@ -3100,7 +3103,7 @@ Future<void> updateSystemWindowTheme() async {
+ ///
+ /// Note: not found a general solution for rust based AVFoundation bingding.
+ /// [AVFoundation] crate has compile error.
+-const kMacOSPermChannel = MethodChannel("org.rustdesk.rustdesk/host");
++const kMacOSPermChannel = MethodChannel("com.carriez.stitch/host");
+ 
+ enum PermissionAuthorizeType {
+   undetermined,
+diff --git a/flutter/lib/desktop/pages/desktop_home_page.dart b/flutter/lib/desktop/pages/desktop_home_page.dart
+index 71e3ede..9b7b02c 100644
+--- a/flutter/lib/desktop/pages/desktop_home_page.dart
++++ b/flutter/lib/desktop/pages/desktop_home_page.dart
+@@ -80,14 +80,23 @@ class _DesktopHomePageState extends State<DesktopHomePage>
+     final isOutgoingOnly = bind.isOutgoingOnly();
+     final children = <Widget>[
+       if (!isOutgoingOnly) buildPresetPasswordWarning(),
+-      if (bind.isCustomClient())
++      if (!isMacOS && bind.isCustomClient())
+         Align(
+           alignment: Alignment.center,
+           child: loadPowered(context),
+         ),
+       Align(
+         alignment: Alignment.center,
+-        child: loadLogo(),
++        child: isMacOS
++            ? Row(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  loadIcon(34),
++                  const SizedBox(width: 8),
++                  const Text('Stitch'),
++                ],
++              )
++            : loadLogo(),
+       ),
+       buildTip(context),
+       if (!isOutgoingOnly) buildIDBoard(context),
+diff --git a/flutter/lib/desktop/pages/desktop_setting_page.dart b/flutter/lib/desktop/pages/desktop_setting_page.dart
+index 77d445f..801b1ce 100644
+--- a/flutter/lib/desktop/pages/desktop_setting_page.dart
++++ b/flutter/lib/desktop/pages/desktop_setting_page.dart
+@@ -2641,7 +2641,9 @@ class _AboutState extends State<_About> {
+       final scrollController = ScrollController();
+       return SingleChildScrollView(
+         controller: scrollController,
+-        child: _Card(title: translate('About RustDesk'), children: [
++        child: _Card(
++          title: isMacOS ? 'Stitch' : translate('About RustDesk'),
++          children: [
+           Column(
+             crossAxisAlignment: CrossAxisAlignment.start,
+             children: [
+diff --git a/flutter/lib/models/relative_mouse_model.dart b/flutter/lib/models/relative_mouse_model.dart
+index 2673cb8..fd86aa1 100644
+--- a/flutter/lib/models/relative_mouse_model.dart
++++ b/flutter/lib/models/relative_mouse_model.dart
+@@ -61,7 +61,7 @@ class RelativeMouseModel {
+     if (_hostChannelInitialized) return;
+     _hostChannelInitialized = true;
+ 
+-    _hostChannel = const MethodChannel('org.rustdesk.rustdesk/host');
++    _hostChannel = kMacOSPermChannel;
+     _hostChannel!.setMethodCallHandler((call) async {
+       if (call.method == 'onMouseDelta') {
+         final args = call.arguments as Map<dynamic, dynamic>;
+diff --git a/flutter/lib/utils/platform_channel.dart b/flutter/lib/utils/platform_channel.dart
+index 9e53ca0..536dcef 100644
+--- a/flutter/lib/utils/platform_channel.dart
++++ b/flutter/lib/utils/platform_channel.dart
+@@ -13,8 +13,9 @@ class RdPlatformChannel {
+ 
+   static RdPlatformChannel get instance => _windowUtil;
+ 
+-  final MethodChannel _hostMethodChannel =
+-      MethodChannel("org.rustdesk.rustdesk/host");
++  final MethodChannel _hostMethodChannel = isMacOS
++      ? kMacOSPermChannel
++      : const MethodChannel("org.rustdesk.rustdesk/host");
+ 
+   /// Bump the position of the mouse cursor, if applicable
+   Future<bool> bumpMouse({required int dx, required int dy}) async {
+diff --git a/flutter/macos/Runner.xcodeproj/project.pbxproj b/flutter/macos/Runner.xcodeproj/project.pbxproj
+index c41bfa1..21aef98 100644
+--- a/flutter/macos/Runner.xcodeproj/project.pbxproj
++++ b/flutter/macos/Runner.xcodeproj/project.pbxproj
+@@ -60,7 +60,7 @@
+ 		295AD07E63F13855C270A0E0 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
+ 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
+ 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
+-		33CC10ED2044A3C60003C045 /* RustDesk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RustDesk.app; sourceTree = BUILT_PRODUCTS_DIR; };
++		33CC10ED2044A3C60003C045 /* Stitch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Stitch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+ 		33CC10F02044A3C60003C045 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+ 		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
+ 		33CC10F72044A3C60003C045 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Runner/Info.plist; sourceTree = "<group>"; };
+@@ -119,7 +119,7 @@
+ 		33CC10EE2044A3C60003C045 /* Products */ = {
+ 			isa = PBXGroup;
+ 			children = (
+-				33CC10ED2044A3C60003C045 /* RustDesk.app */,
++				33CC10ED2044A3C60003C045 /* Stitch.app */,
+ 			);
+ 			name = Products;
+ 			sourceTree = "<group>";
+@@ -200,7 +200,7 @@
+ 			);
+ 			name = Runner;
+ 			productName = Runner;
+-			productReference = 33CC10ED2044A3C60003C045 /* RustDesk.app */;
++			productReference = 33CC10ED2044A3C60003C045 /* Stitch.app */;
+ 			productType = "com.apple.product-type.application";
+ 		};
+ /* End PBXNativeTarget section */
+@@ -445,7 +445,8 @@
+ 					../../target/profile,
+ 				);
+ 				MACOSX_DEPLOYMENT_TARGET = 10.14;
+-				PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;
++				PRODUCT_BUNDLE_IDENTIFIER = com.carriez.stitch;
++				PRODUCT_NAME = Stitch;
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
+ 				SWIFT_VERSION = 5.0;
+@@ -590,7 +591,8 @@
+ 					../../target/debug,
+ 				);
+ 				MACOSX_DEPLOYMENT_TARGET = 10.14;
+-				PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;
++				PRODUCT_BUNDLE_IDENTIFIER = com.carriez.stitch;
++				PRODUCT_NAME = Stitch;
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
+ 				"SWIFT_OBJC_BRIDGING_HEADER[arch=*]" = Runner/bridge_generated.h;
+@@ -627,7 +629,8 @@
+ 					__cgpreloginapp,
+ 					/dev/null,
+ 				);
+-				PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;
++				PRODUCT_BUNDLE_IDENTIFIER = com.carriez.stitch;
++				PRODUCT_NAME = Stitch;
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
+ 				"SWIFT_OBJC_BRIDGING_HEADER[arch=*]" = Runner/bridge_generated.h;
+diff --git a/flutter/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme b/flutter/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
+index 08643ae..d6ff3ea 100644
+--- a/flutter/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
++++ b/flutter/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme
+@@ -15,7 +15,7 @@
+             <BuildableReference
+                BuildableIdentifier = "primary"
+                BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-               BuildableName = "RustDesk.app"
++               BuildableName = "Stitch.app"
+                BlueprintName = "Runner"
+                ReferencedContainer = "container:Runner.xcodeproj">
+             </BuildableReference>
+@@ -31,7 +31,7 @@
+          <BuildableReference
+             BuildableIdentifier = "primary"
+             BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-            BuildableName = "RustDesk.app"
++            BuildableName = "Stitch.app"
+             BlueprintName = "Runner"
+             ReferencedContainer = "container:Runner.xcodeproj">
+          </BuildableReference>
+@@ -54,7 +54,7 @@
+          <BuildableReference
+             BuildableIdentifier = "primary"
+             BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-            BuildableName = "RustDesk.app"
++            BuildableName = "Stitch.app"
+             BlueprintName = "Runner"
+             ReferencedContainer = "container:Runner.xcodeproj">
+          </BuildableReference>
+@@ -71,7 +71,7 @@
+          <BuildableReference
+             BuildableIdentifier = "primary"
+             BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+-            BuildableName = "RustDesk.app"
++            BuildableName = "Stitch.app"
+             BlueprintName = "Runner"
+             ReferencedContainer = "container:Runner.xcodeproj">
+          </BuildableReference>
+diff --git a/flutter/macos/Runner/Base.lproj/MainMenu.xib b/flutter/macos/Runner/Base.lproj/MainMenu.xib
+index 2e76181..91f3ebf 100644
+--- a/flutter/macos/Runner/Base.lproj/MainMenu.xib
++++ b/flutter/macos/Runner/Base.lproj/MainMenu.xib
+@@ -13,7 +13,7 @@
+         </customObject>
+         <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+         <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+-        <customObject id="Voe-Tx-rLC" customClass="AppDelegate" customModule="RustDesk" customModuleProvider="target">
++        <customObject id="Voe-Tx-rLC" customClass="AppDelegate" customModule="Stitch" customModuleProvider="target">
+             <connections>
+                 <outlet property="applicationMenu" destination="uQy-DD-JDr" id="XBo-yE-nKs"/>
+                 <outlet property="mainFlutterWindow" destination="QvC-M9-y7g" id="gIp-Ho-8D9"/>
+@@ -22,11 +22,11 @@
+         <customObject id="YLy-65-1bz" customClass="NSFontManager"/>
+         <menu title="Main Menu" systemMenu="main" id="AYu-sK-qS6">
+             <items>
+-                <menuItem title="APP_NAME" id="1Xt-HY-uBw">
++                <menuItem title="Stitch" id="1Xt-HY-uBw">
+                     <modifierMask key="keyEquivalentModifierMask"/>
+-                    <menu key="submenu" title="APP_NAME" systemMenu="apple" id="uQy-DD-JDr">
++                    <menu key="submenu" title="Stitch" systemMenu="apple" id="uQy-DD-JDr">
+                         <items>
+-                            <menuItem title="About APP_NAME" id="5kV-Vb-QxS">
++                            <menuItem title="About Stitch" id="5kV-Vb-QxS">
+                                 <modifierMask key="keyEquivalentModifierMask"/>
+                                 <connections>
+                                     <action selector="orderFrontStandardAboutPanel:" target="-1" id="Exp-CZ-Vem"/>
+@@ -40,7 +40,7 @@
+                                 <menu key="submenu" title="Services" systemMenu="services" id="hz9-B4-Xy5"/>
+                             </menuItem>
+                             <menuItem isSeparatorItem="YES" id="4je-JR-u6R"/>
+-                            <menuItem title="Hide APP_NAME" keyEquivalent="h" id="Olw-nP-bQN">
++                            <menuItem title="Hide Stitch" keyEquivalent="h" id="Olw-nP-bQN">
+                                 <connections>
+                                     <action selector="hide:" target="-1" id="PnN-Uc-m68"/>
+                                 </connections>
+@@ -58,7 +58,7 @@
+                                 </connections>
+                             </menuItem>
+                             <menuItem isSeparatorItem="YES" id="kCx-OE-vgT"/>
+-                            <menuItem title="Quit APP_NAME" keyEquivalent="q" id="4sb-4s-VLi">
++                            <menuItem title="Quit Stitch" keyEquivalent="q" id="4sb-4s-VLi">
+                                 <connections>
+                                     <action selector="terminate:" target="-1" id="Te7-pn-YzF"/>
+                                 </connections>
+@@ -330,7 +330,7 @@
+             </items>
+             <point key="canvasLocation" x="142" y="-258"/>
+         </menu>
+-        <window title="APP_NAME" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" animationBehavior="default" id="QvC-M9-y7g" customClass="MainFlutterWindow" customModule="RustDesk" customModuleProvider="target">
++        <window title="Stitch" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" animationBehavior="default" id="QvC-M9-y7g" customClass="MainFlutterWindow" customModule="Stitch" customModuleProvider="target">
+             <windowStyleMask key="styleMask" titled="YES" closable="YES" miniaturizable="YES" resizable="YES"/>
+             <rect key="contentRect" x="335" y="390" width="800" height="600"/>
+             <rect key="screenRect" x="0.0" y="0.0" width="1440" height="875"/>
+diff --git a/flutter/macos/Runner/Configs/AppInfo.xcconfig b/flutter/macos/Runner/Configs/AppInfo.xcconfig
+index 4c6b155..a9dd3ba 100644
+--- a/flutter/macos/Runner/Configs/AppInfo.xcconfig
++++ b/flutter/macos/Runner/Configs/AppInfo.xcconfig
+@@ -5,10 +5,10 @@
+ // 'flutter create' template.
+ 
+ // The application's name. By default this is also the title of the Flutter window.
+-PRODUCT_NAME = RustDesk
++PRODUCT_NAME = Stitch
+ 
+ // The application's bundle identifier
+-PRODUCT_BUNDLE_IDENTIFIER = com.carriez.flutterHbb
++PRODUCT_BUNDLE_IDENTIFIER = com.carriez.stitch
+ 
+ // The copyright displayed in application information
+ PRODUCT_COPYRIGHT = Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved.
+diff --git a/flutter/macos/Runner/Info.plist b/flutter/macos/Runner/Info.plist
+index 3570074..33f28bc 100644
+--- a/flutter/macos/Runner/Info.plist
++++ b/flutter/macos/Runner/Info.plist
+@@ -14,6 +14,8 @@
+ 	<string>6.0</string>
+ 	<key>CFBundleName</key>
+ 	<string>$(PRODUCT_NAME)</string>
++	<key>CFBundleDisplayName</key>
++	<string>$(PRODUCT_NAME)</string>
+ 	<key>CFBundlePackageType</key>
+ 	<string>APPL</string>
+ 	<key>CFBundleShortVersionString</key>
+@@ -26,10 +28,10 @@
+ 			<key>CFBundleURLIconFile</key>
+ 			<string></string>
+ 			<key>CFBundleURLName</key>
+-			<string>com.carriez.rustdesk</string>
++			<string>com.carriez.stitch</string>
+ 			<key>CFBundleURLSchemes</key>
+ 			<array>
+-				<string>rustdesk</string>
++				<string>stitch</string>
+ 			</array>
+ 		</dict>
+ 	</array>
+diff --git a/flutter/macos/Runner/MainFlutterWindow.swift b/flutter/macos/Runner/MainFlutterWindow.swift
+index 336d94f..6f943e1 100644
+--- a/flutter/macos/Runner/MainFlutterWindow.swift
++++ b/flutter/macos/Runner/MainFlutterWindow.swift
+@@ -199,7 +199,7 @@ class MainFlutterWindow: NSWindow {
+     }
+ 
+     public func setMethodHandler(registrar: FlutterPluginRegistrar) {
+-        let channel = FlutterMethodChannel(name: "org.rustdesk.rustdesk/host", binaryMessenger: registrar.messenger)
++        let channel = FlutterMethodChannel(name: "com.carriez.stitch/host", binaryMessenger: registrar.messenger)
+         channel.setMethodCallHandler({
+             (call, result) -> Void in
+                 switch call.method {
